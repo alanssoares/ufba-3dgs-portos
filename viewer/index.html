@@ -1,0 +1,127 @@
+﻿<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Porto UFBA · 3D Gaussian Splatting</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #101418; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; max-width: 320px;
+      padding: 10px 12px; border-radius: 8px;
+      background: rgba(16, 20, 24, 0.78); color: #e6e9ec; font-size: 13px; line-height: 1.45;
+    }
+    #hud h1 { font-size: 14px; margin: 0 0 6px; }
+    #hud kbd { background: #2a3138; border-radius: 3px; padding: 0 4px; font-size: 12px; }
+    #hud button {
+      margin: 6px 6px 0 0; padding: 4px 8px; border: 1px solid #3a434c; border-radius: 4px;
+      background: #1c2228; color: #e6e9ec; cursor: pointer; font-size: 12px;
+    }
+    #hud button:hover { background: #2a3138; }
+    #status { color: #9aa5b1; margin-top: 6px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+        "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <h1>Porto · 3DGS (gsplat)</h1>
+    Arraste para girar, botão direito para deslocar, roda para zoom.<br>
+    <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> movem, <kbd>Q</kbd>/<kbd>E</kbd> giram, <kbd>Shift</kbd> acelera.
+    <div>
+      <button id="reset">Recentralizar câmera</button>
+    </div>
+    <div>
+      Vistas do drone:
+      <button id="prev">◀</button><span id="camLabel">–</span><button id="next">▶</button>
+    </div>
+    <div id="status">Carregando splats…</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { SparkRenderer, SplatMesh, SparkControls } from "@sparkjsdev/spark";
+
+    // Arquivo de splats: ?url=outro.ply para trocar. O padrão fica ao lado desta página.
+    const params = new URLSearchParams(location.search);
+    const splatURL = params.get("url") || "./porto.ply";
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new SparkRenderer({ renderer }));
+
+    const splats = new SplatMesh({ url: splatURL });
+    // gsplat normaliza a cena com o "para cima" em -Z; giramos +90° em X para que fique em +Y (three.js).
+    // tools/export_cameras.py aplica a mesma rotação às câmeras.
+    splats.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    scene.add(splats);
+
+    const controls = new SparkControls({ canvas: renderer.domElement });
+    window.viewer = { THREE, scene, camera, splats, controls }; // acesso pelo console do browser
+
+    // Poses das câmeras do COLMAP (geradas por tools/export_cameras.py).
+    let cams = [];
+    let camIndex = 0;
+    const camLabel = document.getElementById("camLabel");
+
+    function goToCamera(i) {
+      if (!cams.length) return;
+      camIndex = (i + cams.length) % cams.length;
+      const m = new THREE.Matrix4().fromArray(cams[camIndex].matrix);
+      m.decompose(camera.position, camera.quaternion, new THREE.Vector3());
+      camLabel.textContent = ` ${camIndex + 1}/${cams.length} `;
+    }
+
+    function resetCamera() {
+      if (cams.length) return goToCamera(camIndex);
+      camera.position.set(0, 0.5, 3);
+      camera.quaternion.identity();
+      camera.lookAt(0, 0, 0);
+    }
+    resetCamera();
+
+    fetch("./cameras.json").then((r) => r.ok ? r.json() : null).then((data) => {
+      if (!data) return;
+      cams = data.cameras;
+      camera.fov = data.fov_y;
+      camera.updateProjectionMatrix();
+      goToCamera(0);
+    }).catch(() => {});
+
+    document.getElementById("prev").onclick = () => goToCamera(camIndex - 1);
+    document.getElementById("next").onclick = () => goToCamera(camIndex + 1);
+
+    const status = document.getElementById("status");
+    splats.initialized.then(() => {
+      status.textContent = `${splats.packedSplats?.numSplats?.toLocaleString("pt-BR") ?? "?"} splats · ${splatURL}`;
+    }).catch((e) => { status.textContent = "Erro ao carregar: " + e; });
+
+    document.getElementById("reset").onclick = resetCamera;
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    renderer.setAnimationLoop(() => {
+      controls.update(camera);
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
+

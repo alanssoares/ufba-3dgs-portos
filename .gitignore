@@ -1,0 +1,11 @@
+.venv/
+third_party/
+results/
+*.mp4
+*.ply
+data/*/distorted/
+data/*/images*/
+data/*/sparse/
+data/*/stereo/
+data/*/*.sh
+__pycache__/

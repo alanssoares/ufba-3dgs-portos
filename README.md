@@ -1,0 +1,134 @@
+﻿# Porto UFBA · 3D Gaussian Splatting
+
+Este repositório reconstrói em 3D um porto de contêineres a partir de um vídeo de drone (`porto_ufba.mp4`), usando **3D Gaussian Splatting (3DGS)**. O resultado pode ser explorado no navegador, numa página HTML.
+
+## O que é 3D Gaussian Splatting
+
+O 3DGS ([Kerbl et al., SIGGRAPH 2023](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/)) representa uma cena como milhões de gaussianas 3D. Cada gaussiana é uma "bolha" elipsoidal com posição, forma, opacidade e cor. A cor depende do ângulo de visão e é codificada por harmônicos esféricos.
+
+O treinamento parte de fotos com poses de câmera conhecidas e de uma nuvem de pontos inicial, ambas vindas do COLMAP. A cada passo, as gaussianas são projetadas ("splatted") em cada vista por um rasterizador diferenciável e comparadas com a foto real. Depois disso, os parâmetros são ajustados por gradiente. Durante o processo, gaussianas são clonadas, divididas ou podadas para cobrir melhor a cena (*densificação adaptativa*).
+
+Diferente do NeRF, que consulta uma rede neural por raio, o 3DGS renderiza por rasterização. Por isso, ele roda em tempo real, inclusive no navegador.
+
+## Por que o gsplat
+
+O [gsplat](https://github.com/nerfstudio-project/gsplat) é a biblioteca de 3DGS do projeto Nerfstudio. Ele foi usado no lugar da implementação original do INRIA por quatro motivos:
+
+- **Memória:** a GPU desta máquina tem só 4 GB. O gsplat usa bem menos VRAM que a implementação original, sobretudo no modo `--packed`. Este treino usou cerca de 1,3 GB.
+- **Instalação no Windows:** há *wheels* pré-compiladas para Windows (torch 2.4 + CUDA 12.4). Assim, não foi preciso compilar extensões CUDA.
+- **Velocidade:** os kernels CUDA são otimizados e o treino é mais rápido que o original, com qualidade equivalente.
+- **Recursos extras:** o gsplat traz estratégias de densificação (Default/MCMC), compressão, *anti-aliasing* e exportação direta para `.ply`.
+
+## O que foi feito
+
+1. **Recorte do vídeo e extração de frames.** O trecho de 2:30 a 4:00 foi amostrado a **2 fps** com ffmpeg. O vídeo de origem é 1080p a 59,94 fps, então frames vizinhos são quase idênticos. A 2 fps, sai cerca de 1 imagem a cada 0,5 s, o que mantém boa sobreposição entre vistas com um total de imagens típico para 3DGS (150 a 300). Havia um corte de cena em 3:57,2, então os 6 frames seguintes foram separados em `excluded_after_cut/`. Ficaram **174 frames** em `data/porto_0230-0400/input/`.
+2. **Estrutura a partir do movimento (COLMAP 4.2.1).** O COLMAP extraiu features SIFT, fez o *matching* sequencial (próprio para vídeo) e rodou o *mapper* incremental. Todos os **174/174 frames** foram registrados, com **78 mil pontos 3D** e erro médio de reprojeção de **0,67 px**. No fim, as imagens foram corrigidas da distorção da lente (modelo PINHOLE).
+3. **Treino com gsplat.** Foram **30.000 passos** em **1/4 da resolução** (474×265), com estratégia Default e SH de grau 3. Uma em cada 8 imagens (22 vistas) ficou de fora para validação. O treino levou cerca de 60 min e chegou a 2,0 GB de VRAM no pico.
+
+   | Passo | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Gaussianas |
+   |---|---|---|---|---|
+   | 7.000 | 29,23 | 0,915 | 0,091 | 845 mil |
+   | 30.000 | **30,76** | **0,931** | **0,056** | 1,23 milhão |
+4. **Visualização web.** A página `viewer/index.html` usa [Spark](https://sparkjs.dev) (renderizador de splats para three.js) e carrega o `.ply` treinado. Ela começa na pose de câmera do primeiro frame do drone e permite navegar livremente ou percorrer as 174 vistas originais.
+
+   ![Visualizador web com o modelo final](docs/viewer_preview.jpg)
+
+### Limitações conhecidas
+
+- O navio e os rebocadores **se movem** durante a atracação, mas o 3DGS assume cena estática. Por isso, eles podem aparecer borrados ou com "fantasmas". O cais e o pátio de contêineres saem nítidos.
+- O céu e as regiões distantes geram *floaters*, gaussianas soltas no ar, um efeito comum em cenas abertas.
+- Há uma marca d'água "LS" no canto inferior direito do vídeo, e ela pode aparecer como artefato.
+- O treino em 1/4 da resolução foi uma escolha para caber na GPU de 4 GB. Com mais VRAM, dá para treinar em 1/2 ou em resolução cheia.
+
+## Máquina utilizada
+
+| Componente | Especificação |
+|---|---|
+| CPU | Intel Core i5-12450H (12ª geração) |
+| RAM | 16 GB |
+| GPU | NVIDIA GeForce RTX 2050, 4 GB VRAM (driver 566.36, CUDA 12.7) |
+| SO | Windows 11 Home |
+| Software | ffmpeg, COLMAP 4.2.1, Python 3.10, PyTorch 2.4.1+cu124, gsplat 1.5.3, Spark 2.4 + three.js r180 |
+
+Tempos aproximados: COLMAP em CPU levou cerca de 18 min (extração, matching e mapper), e o treino de 30k passos com gsplat levou cerca de 60 min.
+
+## Estrutura do repositório
+
+```
+data/porto_0230-0400/
+  input/               174 frames extraídos (entrada do COLMAP)
+  excluded_after_cut/  frames depois do corte de cena (não usados)
+  images/, images_4/   imagens sem distorção, em resolução cheia e em 1/4  (gerado, fora do git)
+  sparse/0/            modelo COLMAP                                         (gerado, fora do git)
+tools/
+  shims/fused_ssim.py         SSIM em PyTorch puro (substitui a extensão CUDA fused-ssim)
+  patch_pycolmap_windows.py   corrige a leitura dos .bin do COLMAP no Windows
+  downscale_images.py         gera images_<fator>/ para o treino
+  export_cameras.py           exporta as poses das câmeras para o visualizador
+viewer/
+  index.html           visualizador web (Spark + three.js)
+  cameras.json         poses das 174 vistas do drone
+  porto.ply            modelo treinado (fora do git, é grande)
+results/porto_f4/      checkpoints, .ply, métricas e log de treino (fora do git)
+```
+
+## Como reproduzir (Windows)
+
+### 1. Frames
+
+```powershell
+ffmpeg -ss 00:02:30 -i porto_ufba.mp4 -t 90 -vf "fps=2" -q:v 2 data/porto_0230-0400/input/frame_%04d.jpg
+```
+
+### 2. COLMAP
+
+O COLMAP fica instalado em `C:\colmap`. Ele roda em CPU porque o binário CUDA 4.2.1 trava com o driver 566. Com um driver mais novo, use `use_gpu 1`.
+
+```powershell
+$d = "data\porto_0230-0400"
+C:\colmap\COLMAP.bat feature_extractor --database_path $d\distorted\database.db --image_path $d\input --ImageReader.single_camera 1 --ImageReader.camera_model OPENCV --FeatureExtraction.use_gpu 0
+C:\colmap\COLMAP.bat sequential_matcher --database_path $d\distorted\database.db --SequentialMatching.overlap 15 --FeatureMatching.use_gpu 0
+C:\colmap\COLMAP.bat mapper --database_path $d\distorted\database.db --image_path $d\input --output_path $d\distorted\sparse
+C:\colmap\COLMAP.bat image_undistorter --image_path $d\input --input_path $d\distorted\sparse\0 --output_path $d --output_type COLMAP
+# depois mova os .bin de $d\sparse para $d\sparse\0
+```
+
+### 3. Ambiente Python
+
+```powershell
+uv venv .venv --python 3.10
+$env:VIRTUAL_ENV = (Resolve-Path .venv).Path
+uv pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu124
+uv pip install gsplat==1.5.3 --find-links https://docs.gsplat.studio/whl/gsplat/
+uv pip install packaging "setuptools<70"
+git clone --depth 1 --branch v1.5.3 https://github.com/nerfstudio-project/gsplat.git third_party\gsplat
+# instale third_party\gsplat\examples\requirements.txt, exceto fused-ssim e fused-bilagrid
+.\.venv\Scripts\python.exe tools\patch_pycolmap_windows.py
+.\.venv\Scripts\python.exe tools\downscale_images.py data\porto_0230-0400 4
+```
+
+A extensão `fused-ssim` exigiria um nvcc 12.x, e esta máquina tem CUDA 13.3. Por isso, `tools/shims/fused_ssim.py` faz o mesmo cálculo em PyTorch puro.
+
+### 4. Treino
+
+```powershell
+$env:PYTHONPATH = "$PWD\tools\shims;$PWD\third_party\gsplat\examples"
+cd third_party\gsplat\examples
+..\..\..\.venv\Scripts\python.exe simple_trainer.py default --data_dir ..\..\..\data\porto_0230-0400 --data_factor 4 --result_dir ..\..\..\results\porto_f4 --disable_viewer --packed --save_ply
+```
+
+### 5. Visualizador web
+
+```powershell
+Copy-Item results\porto_f4\ply\point_cloud_29999.ply viewer\porto.ply
+$env:PYTHONPATH = "$PWD\third_party\gsplat\examples"; .\.venv\Scripts\python.exe tools\export_cameras.py data\porto_0230-0400 4 viewer\cameras.json
+.\.venv\Scripts\python.exe -m http.server 8765 --directory viewer
+```
+
+Abra http://localhost:8765. Os controles são estes:
+
+- Arrastar com o botão esquerdo gira a câmera, o botão direito desloca e a roda dá zoom.
+- WASD move a câmera, Q/E faz rolagem e Shift acelera.
+- ◀ ▶ percorrem as vistas originais do drone.
+- Para abrir outro modelo, use `?url=outro.ply`.
+
