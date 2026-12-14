@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
@@ -37,10 +37,13 @@
     Arraste para girar, botão direito para deslocar, roda para zoom.<br>
     <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> movem, <kbd>Q</kbd>/<kbd>E</kbd> giram, <kbd>Shift</kbd> acelera.
     <div>
+      Cena: <a href="?scene=porto" style="color:#8fc1ff">porto</a> · <a href="?scene=container" style="color:#8fc1ff">contêiner</a>
+    </div>
+    <div>
       <button id="reset">Recentralizar câmera</button>
     </div>
     <div>
-      Vistas do drone:
+      <span id="camViewsLabel">Vistas do drone:</span>
       <button id="prev">◀</button><span id="camLabel">–</span><button id="next">▶</button>
     </div>
     <div id="status">Carregando splats…</div>
@@ -50,9 +53,17 @@
     import * as THREE from "three";
     import { SparkRenderer, SplatMesh, SparkControls } from "@sparkjsdev/spark";
 
-    // Arquivo de splats: ?url=outro.ply para trocar. O padrão fica ao lado desta página.
+    // Cenas disponíveis: ?scene=container abre a do contêiner; ?url=outro.ply troca só o arquivo de splats.
+    const SCENES = {
+      porto: { title: "Porto · 3DGS (gsplat)", ply: "./porto.ply", cams: "./cameras.json", camLabel: "Vistas do drone" },
+      container: { title: "Contêiner · 3DGS (gsplat)", ply: "./container/container.ply", cams: "./container/cameras.json", camLabel: "Vistas do vídeo" },
+    };
     const params = new URLSearchParams(location.search);
-    const splatURL = params.get("url") || "./porto.ply";
+    const sceneDef = SCENES[params.get("scene")] || SCENES.porto;
+    const splatURL = params.get("url") || sceneDef.ply;
+    document.querySelector("#hud h1").textContent = sceneDef.title;
+    document.title = sceneDef.title.replace(" (gsplat)", "");
+    document.getElementById("camViewsLabel").textContent = sceneDef.camLabel + ":";
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 1000);
@@ -93,7 +104,7 @@
     }
     resetCamera();
 
-    fetch("./cameras.json").then((r) => r.ok ? r.json() : null).then((data) => {
+    fetch(sceneDef.cams).then((r) => r.ok ? r.json() : null).then((data) => {
       if (!data) return;
       cams = data.cameras;
       camera.fov = data.fov_y;

@@ -1,4 +1,4 @@
-﻿# Porto UFBA · 3D Gaussian Splatting
+# Porto UFBA · 3D Gaussian Splatting
 
 Este repositório reconstrói em 3D um porto de contêineres a partir de um vídeo de drone (`porto_ufba.mp4`), usando **3D Gaussian Splatting (3DGS)**. O resultado pode ser explorado no navegador, numa página HTML.
 
@@ -39,6 +39,37 @@ O [gsplat](https://github.com/nerfstudio-project/gsplat) é a biblioteca de 3DGS
 - O céu e as regiões distantes geram *floaters*, gaussianas soltas no ar, um efeito comum em cenas abertas.
 - Há uma marca d'água "LS" no canto inferior direito do vídeo, e ela pode aparecer como artefato.
 - O treino em 1/4 da resolução foi uma escolha para caber na GPU de 4 GB. Com mais VRAM, dá para treinar em 1/2 ou em resolução cheia.
+
+## Segunda cena: contêiner (`container.mp4`)
+
+O mesmo pipeline foi aplicado a `container.mp4`, um vídeo de celular (848×478, 30 fps, 52 s) feito andando em volta de uma loja em contêiner verde.
+
+1. **Frames.** O H.264 desse vídeo traz metadados de cor "reservados" e os filtros do ffmpeg recusam o arquivo. Antes, ele foi remuxado sem recodificar, só corrigindo esses metadados. Depois, foram extraídos frames a **4 fps** (o vídeo é curto e de baixa resolução), num total de 209. Quatro frames com o dedo na frente da lente foram separados em `data/container/excluded_finger/`, e restaram **205** em `data/container/input/`.
+
+   ```powershell
+   ffmpeg -i container.mp4 -an -c:v copy -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1 container_fixed.mp4
+   ffmpeg -i container_fixed.mp4 -vf "fps=4" -q:v 2 data/container/input/frame_%04d.jpg
+   ```
+2. **COLMAP.** Com *matching* sequencial, o modelo se partiu em dois (156 frames). Com `exhaustive_matcher`, o modelo principal passou a ter **169 de 205 frames** (1 a 169), **24 mil pontos 3D** e erro de reprojeção de **0,77 px**. Os frames da parede dos fundos (170 a 209) são uma chapa verde lisa, quase sem textura, e formaram só modelos pequenos e desconectados. Por isso, essa face do contêiner fica de fora ou incompleta.
+3. **Treino com gsplat.** Foram 30.000 passos em **resolução cheia** (824×465 depois da correção de distorção), com as mesmas opções do porto. O treino levou cerca de 78 min e usou 2,0 GB de VRAM no pico.
+
+   | Passo | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Gaussianas |
+   |---|---|---|---|---|
+   | 7.000 | 26,82 | 0,851 | 0,152 | 753 mil |
+   | 30.000 | **27,49** | **0,859** | **0,118** | 1,20 milhão |
+
+4. **Visualização.** Abra http://localhost:8765/?scene=container. Os arquivos ficam em `viewer/container/` (`container.ply`, que fica fora do git, e `cameras.json`).
+
+   ![Renderizações do modelo do contêiner](docs/container_traj_preview.jpg)
+
+```powershell
+$env:PYTHONPATH = "$PWD\tools\shims;$PWD\third_party\gsplat\examples"
+cd third_party\gsplat\examples
+..\..\..\.venv\Scripts\python.exe simple_trainer.py default --data_dir ..\..\..\data\container --data_factor 1 --result_dir ..\..\..\results\container_f1 --disable_viewer --packed --save_ply
+cd ..\..\..
+Copy-Item results\container_f1\ply\point_cloud_29999.ply viewer\container\container.ply
+.\.venv\Scripts\python.exe tools\export_cameras.py data\container 1 viewer\container\cameras.json
+```
 
 ## Máquina utilizada
 
@@ -130,5 +161,5 @@ Abra http://localhost:8765. Os controles são estes:
 - Arrastar com o botão esquerdo gira a câmera, o botão direito desloca e a roda dá zoom.
 - WASD move a câmera, Q/E faz rolagem e Shift acelera.
 - ◀ ▶ percorrem as vistas originais do drone.
-- Para abrir outro modelo, use `?url=outro.ply`.
+- Para abrir a cena do contêiner, use `?scene=container`. Para abrir outro modelo, use `?url=outro.ply`.
 
