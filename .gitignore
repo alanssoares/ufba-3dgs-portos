@@ -9,3 +9,4 @@ data/*/sparse/
 data/*/stereo/
 data/*/*.sh
 __pycache__/
+data/gdynia_mp1/

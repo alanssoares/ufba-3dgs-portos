@@ -37,7 +37,7 @@
     Arraste para girar, botão direito para deslocar, roda para zoom.<br>
     <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> movem, <kbd>Q</kbd>/<kbd>E</kbd> giram, <kbd>Shift</kbd> acelera.
     <div>
-      Cena: <a href="?scene=porto" style="color:#8fc1ff">porto</a> · <a href="?scene=container" style="color:#8fc1ff">contêiner</a>
+      Cena: <a href="?scene=porto" style="color:#8fc1ff">porto</a> · <a href="?scene=container" style="color:#8fc1ff">contêiner</a> · <a href="?scene=gdynia" style="color:#8fc1ff">Gdynia</a>
     </div>
     <div>
       <button id="reset">Recentralizar câmera</button>
@@ -53,10 +53,11 @@
     import * as THREE from "three";
     import { SparkRenderer, SplatMesh, SparkControls } from "@sparkjsdev/spark";
 
-    // Cenas disponíveis: ?scene=container abre a do contêiner; ?url=outro.ply troca só o arquivo de splats.
+    // Cenas disponíveis: ?scene=container abre a do contêiner, ?scene=gdynia a do terminal de Gdynia; ?url=outro.ply troca só o arquivo de splats.
     const SCENES = {
       porto: { title: "Porto · 3DGS (gsplat)", ply: "./porto.ply", cams: "./cameras.json", camLabel: "Vistas do drone" },
       container: { title: "Contêiner · 3DGS (gsplat)", ply: "./container/container.ply", cams: "./container/cameras.json", camLabel: "Vistas do vídeo" },
+      gdynia: { title: "Terminal de Gdynia · 3DGS (gsplat)", ply: "./gdynia/gdynia.ply", cams: "./gdynia/cameras.json", camLabel: "Fotos do drone" },
     };
     const params = new URLSearchParams(location.search);
     const sceneDef = SCENES[params.get("scene")] || SCENES.porto;

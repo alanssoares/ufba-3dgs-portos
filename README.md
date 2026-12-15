@@ -71,6 +71,46 @@ Copy-Item results\container_f1\ply\point_cloud_29999.ply viewer\container\contai
 .\.venv\Scripts\python.exe tools\export_cameras.py data\container 1 viewer\container\cameras.json
 ```
 
+## Terceira cena: terminal de contêineres de Gdynia (dataset público)
+
+Para ter um porto filmado com boa qualidade, usei o dataset público **UAV survey images – Gdynia Container Terminal, day light (MP1)**. São 129 fotos de drone de 4000×3000 (DJI Mavic Pro, câmera FC220), tiradas num voo em grade com a câmera apontada para baixo, a cerca de 58 m de altura.
+
+> Burdziakowski, P. *UAV survey images and orthophotomap – Gdynia Container Terminal (day light, MP1)*. Gdańsk University of Technology, Most Wiedzy. DOI [10.34808/1761-3531](https://doi.org/10.34808/1761-3531). Licença **CC BY-NC** (uso não comercial, com atribuição).
+
+O zip (1,2 GB) traz as 129 fotos e um `GCP.zip` com os pontos de controle em solo (`GCP.csv`, `gdynia.txt`, `rtkgdynia.txt`, `gdynia.dxf` e fotos dos alvos). Os pontos de controle não foram usados. O dataset fica fora do git (`data/gdynia_mp1/` está no `.gitignore`). Para baixar:
+
+```powershell
+curl.exe -L -o data\gdynia_mp1\gdynia_mp1_day.zip "https://mostwiedzy.pl/en/open-research-data/uav-survey-images-orthophotomap-gdynia-container-terminal-day-light-mp1,12090901531253654-0/download"
+# extraia as fotos DJI_*.JPG para data\gdynia_mp1\input\
+```
+
+1. **COLMAP.** Usei câmera única (OPENCV) e *matching* exaustivo, tudo em CPU. Com 12 threads em resolução cheia, a extração de features travava (segfault), então ela rodou com 4 threads e imagens limitadas a 2000 px. Todas as **129/129 fotos** foram registradas, com **143 mil pontos 3D** e erro médio de reprojeção de **0,97 px**. O processo levou cerca de 2 h, das quais 1h34 só no *matching*.
+2. **Treino com gsplat.** Treinei em **1/4 da resolução** (988×741 depois da correção de distorção). Com a estratégia Default, a cena passou de 2,7 milhões de gaussianas no passo 2.900 e estourou os 4 GB de VRAM. Por isso, troquei para a estratégia **MCMC** com teto de **1,5 milhão de gaussianas**. O treino de 30.000 passos levou **1h33** e chegou a **2,05 GB** de VRAM no pico.
+
+   | Passo | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Gaussianas |
+   |---|---|---|---|---|
+   | 7.000 | 21,29 | 0,640 | 0,533 | 1,5 milhão |
+   | 30.000 | **24,69** | **0,813** | **0,201** | 1,5 milhão |
+
+   As métricas são menores que as do porto porque o voo é só de cima, com pouca sobreposição entre faixas. Além disso, a cena tem muita vegetação fina (árvores sem folhas), e nas bordas da área voada aparecem *floaters*. O pátio, as vias e o cais saem nítidos. Com mais VRAM, dá para aumentar o teto de gaussianas.
+
+   ![Fotos reais e renders das vistas de validação](docs/gdynia_val_preview.jpg)
+
+3. **Visualização.** Abra http://localhost:8765/?scene=gdynia. Os arquivos ficam em `viewer/gdynia/` (`gdynia.ply`, que fica fora do git, e `cameras.json`).
+
+```powershell
+C:\colmap\COLMAP.bat feature_extractor --database_path data\gdynia_mp1\distorted\database.db --image_path data\gdynia_mp1\input --ImageReader.single_camera 1 --ImageReader.camera_model OPENCV --FeatureExtraction.use_gpu 0 --FeatureExtraction.max_image_size 2000 --FeatureExtraction.num_threads 4
+C:\colmap\COLMAP.bat exhaustive_matcher --database_path data\gdynia_mp1\distorted\database.db --FeatureMatching.use_gpu 0
+# mapper e image_undistorter como no passo 2 de "Como reproduzir"
+.\.venv\Scripts\python.exe tools\downscale_images.py data\gdynia_mp1 4
+$env:PYTHONPATH = "$PWD\tools\shims;$PWD\third_party\gsplat\examples"
+cd third_party\gsplat\examples
+..\..\..\.venv\Scripts\python.exe simple_trainer.py mcmc --strategy.cap-max 1500000 --data_dir ..\..\..\data\gdynia_mp1 --data_factor 4 --result_dir ..\..\..\results\gdynia_f4 --disable_viewer --packed --save_ply
+cd ..\..\..
+Copy-Item results\gdynia_f4\ply\point_cloud_29999.ply viewer\gdynia\gdynia.ply
+.\.venv\Scripts\python.exe tools\export_cameras.py data\gdynia_mp1 4 viewer\gdynia\cameras.json
+```
+
 ## Máquina utilizada
 
 | Componente | Especificação |
@@ -161,5 +201,5 @@ Abra http://localhost:8765. Os controles são estes:
 - Arrastar com o botão esquerdo gira a câmera, o botão direito desloca e a roda dá zoom.
 - WASD move a câmera, Q/E faz rolagem e Shift acelera.
 - ◀ ▶ percorrem as vistas originais do drone.
-- Para abrir a cena do contêiner, use `?scene=container`. Para abrir outro modelo, use `?url=outro.ply`.
+- Para abrir a cena do contêiner, use `?scene=container`. Para a do terminal de Gdynia, use `?scene=gdynia`. Para abrir outro modelo, use `?url=outro.ply`.
 
