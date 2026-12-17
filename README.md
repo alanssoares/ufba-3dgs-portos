@@ -251,8 +251,10 @@ $env:PYTHONPATH = "$PWD\third_party\gsplat\examples"; .\.venv\Scripts\python.exe
 
 Abra http://localhost:8765. Os controles são estes:
 
-- Arrastar com o botão esquerdo gira a câmera, o botão direito desloca e a roda dá zoom.
-- WASD move a câmera, Q/E faz rolagem e Shift acelera.
-- ◀ ▶ percorrem as vistas originais do drone.
-- Para abrir a cena do contêiner, use `?scene=container`. Para a do terminal de Gdynia, use `?scene=gdynia`. Para o dino e o carro, use `?scene=dino` e `?scene=carro`. Para abrir outro modelo, use `?url=outro.ply`.
+- O menu **Modelo** troca a cena (porto, contêiner, Gdynia, dino, carro). Também dá para abrir direto com `?scene=container`, `?scene=gdynia`, `?scene=dino` ou `?scene=carro`, e `?url=outro.ply` troca só o arquivo de splats.
+- O menu **Controle** escolhe entre dois modos:
+  - **Órbita** (padrão no contêiner, no dino e no carro): arrastar gira em volta do objeto, com o eixo vertical da cena, então arrastar na horizontal dá a volta nele. O botão direito (ou Shift+arrastar) desloca, a roda dá zoom na direção do cursor e o duplo clique escolhe um novo centro de órbita. "Girar sozinho" liga a rotação automática.
+  - **Voo** (padrão no porto e no Gdynia): arrastar olha em volta, WASD move, Q/E faz rolagem e Shift acelera. Nas cenas de drone, girar em volta de um ponto leva a câmera para regiões que o voo não cobriu, cheias de *floaters*.
+- ◀ ▶ percorrem as vistas originais (fotos ou frames).
+- O centro de órbita é o ponto mais próximo dos eixos ópticos de todas as câmeras, ou seja, o objeto fotografado. O "para cima" vem da média das câmeras, porque a normalização do gsplat pode inverter o eixo vertical. `tools/export_cameras.py` também exporta a profundidade mediana dos pontos COLMAP de cada foto, usada como distância de órbita nas cenas de voo.
 

@@ -20,6 +20,11 @@
     }
     #hud button:hover { background: #2a3138; }
     #status { color: #9aa5b1; margin-top: 6px; }
+    #hud select {
+      margin-left: 4px; padding: 3px 6px; border: 1px solid #3a434c; border-radius: 4px;
+      background: #1c2228; color: #e6e9ec; font-size: 13px;
+    }
+    #hud label { cursor: pointer; }
   </style>
   <script type="importmap">
     {
@@ -34,13 +39,24 @@
 <body>
   <div id="hud">
     <h1>Porto · 3DGS (gsplat)</h1>
-    Arraste para girar, botão direito para deslocar, roda para zoom.<br>
-    <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> movem, <kbd>Q</kbd>/<kbd>E</kbd> giram, <kbd>Shift</kbd> acelera.
     <div>
-      Cena: <a href="?scene=porto" style="color:#8fc1ff">porto</a> · <a href="?scene=container" style="color:#8fc1ff">contêiner</a> · <a href="?scene=gdynia" style="color:#8fc1ff">Gdynia</a> · <a href="?scene=dino" style="color:#8fc1ff">dino</a> · <a href="?scene=carro" style="color:#8fc1ff">carro</a>
+      <label for="sceneSelect">Modelo:</label>
+      <select id="sceneSelect"></select>
     </div>
     <div>
+      <label for="modeSelect">Controle:</label>
+      <select id="modeSelect">
+        <option value="orbit">Órbita (girar em volta)</option>
+        <option value="fly">Voo (andar pela cena)</option>
+      </select>
+    </div>
+    <div id="helpOrbit">Arraste para orbitar em volta do centro, botão direito (ou <kbd>Shift</kbd>+arrastar) para deslocar,
+      roda para zoom. Duplo clique escolhe um novo centro de órbita.</div>
+    <div id="helpFly" hidden>Arraste para olhar em volta, botão direito para deslocar, roda para avançar.
+      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> movem, <kbd>Q</kbd>/<kbd>E</kbd> giram, <kbd>Shift</kbd> acelera.</div>
+    <div>
       <button id="reset">Recentralizar câmera</button>
+      <label><input type="checkbox" id="autoRotate"> Girar sozinho</label>
     </div>
     <div>
       <span id="camViewsLabel">Vistas do drone:</span>
@@ -51,18 +67,27 @@
 
   <script type="module">
     import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
     import { SparkRenderer, SplatMesh, SparkControls } from "@sparkjsdev/spark";
 
     // Cenas disponíveis: ?scene=container abre a do contêiner, ?scene=gdynia a do terminal de Gdynia, ?scene=dino a do dinossauro, ?scene=carro a do caminhão de brinquedo; ?url=outro.ply troca só o arquivo de splats.
     const SCENES = {
-      porto: { title: "Porto · 3DGS (gsplat)", ply: "./porto.ply", cams: "./cameras.json", camLabel: "Vistas do drone" },
-      container: { title: "Contêiner · 3DGS (gsplat)", ply: "./container/container.ply", cams: "./container/cameras.json", camLabel: "Vistas do vídeo" },
-      gdynia: { title: "Terminal de Gdynia · 3DGS (gsplat)", ply: "./gdynia/gdynia.ply", cams: "./gdynia/cameras.json", camLabel: "Fotos do drone" },
-      dino: { title: "Dino · 3DGS (gsplat)", ply: "./dino/dino.ply", cams: "./dino/cameras.json", camLabel: "Fotos do celular" },
-      carro: { title: "Carro · 3DGS (gsplat no Colab, 4 fotos)", ply: "./carro/carro_colab.ply", cams: "./carro/cameras.json", camLabel: "Fotos do celular" },
+      porto: { title: "Porto · 3DGS (gsplat)", ply: "./porto.ply", cams: "./cameras.json", camLabel: "Vistas do drone", mode: "fly" },
+      container: { title: "Contêiner · 3DGS (gsplat)", ply: "./container/container.ply", cams: "./container/cameras.json", camLabel: "Vistas do vídeo", mode: "orbit" },
+      gdynia: { title: "Terminal de Gdynia · 3DGS (gsplat)", ply: "./gdynia/gdynia.ply", cams: "./gdynia/cameras.json", camLabel: "Fotos do drone", mode: "fly" },
+      dino: { title: "Dino · 3DGS (gsplat)", ply: "./dino/dino.ply", cams: "./dino/cameras.json", camLabel: "Fotos do celular", mode: "orbit" },
+      carro: { title: "Carro · 3DGS (gsplat no Colab, 4 fotos)", ply: "./carro/carro_colab.ply", cams: "./carro/cameras.json", camLabel: "Fotos do celular", mode: "orbit" },
     };
     const params = new URLSearchParams(location.search);
-    const sceneDef = SCENES[params.get("scene")] || SCENES.porto;
+    const sceneKey = SCENES[params.get("scene")] ? params.get("scene") : "porto";
+    const sceneDef = SCENES[sceneKey];
+
+    // Dropdown de modelos: trocar recarrega a página com ?scene=<chave>.
+    const select = document.getElementById("sceneSelect");
+    for (const [key, def] of Object.entries(SCENES)) {
+      select.add(new Option(def.title.replace(" · 3DGS", "").replace(/ \(gsplat\)/, ""), key, false, key === sceneKey));
+    }
+    select.onchange = () => { location.search = "?scene=" + select.value; };
     const splatURL = params.get("url") || sceneDef.ply;
     document.querySelector("#hud h1").textContent = sceneDef.title;
     document.title = sceneDef.title.replace(" (gsplat)", "");
@@ -80,36 +105,159 @@
     const splats = new SplatMesh({ url: splatURL });
     // gsplat normaliza a cena com o "para cima" em -Z; giramos +90° em X para que fique em +Y (three.js).
     // tools/export_cameras.py aplica a mesma rotação às câmeras.
+    // Os splats ficam num grupo que, depois de lidas as câmeras, é girado para que o "para cima" médio
+    // das fotos coincida com +Y; assim a órbita horizontal gira em volta do eixo vertical real da cena.
     splats.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
-    scene.add(splats);
+    const world = new THREE.Group();
+    world.add(splats);
+    scene.add(world);
 
-    const controls = new SparkControls({ canvas: renderer.domElement });
-    window.viewer = { THREE, scene, camera, splats, controls }; // acesso pelo console do browser
+    // Controles de órbita: o arrasto gira em volta de controls.target, com o eixo vertical em +Y,
+    // então arrastar na horizontal dá a volta no objeto.
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.screenSpacePanning = true;
+    controls.zoomToCursor = true;
+    controls.rotateSpeed = 0.5; // mais fino que o padrão: em cenas grandes, uma volta rápida leva a câmera para fora das vistas
+    controls.autoRotateSpeed = 1.5;
+    document.getElementById("autoRotate").onchange = (e) => { controls.autoRotate = e.target.checked; };
+
+    // Modo voo (controles do Spark, como na versão anterior): melhor para as cenas de drone, em que girar
+    // em volta de um ponto leva a câmera para regiões que o voo não cobriu.
+    const flyControls = new SparkControls({ canvas: renderer.domElement });
+    const modeSelect = document.getElementById("modeSelect");
+    let mode = "orbit";
+    function setMode(m) {
+      mode = m;
+      modeSelect.value = m;
+      controls.enabled = m === "orbit";
+      flyControls.fpsMovement.enable = m === "fly";
+      flyControls.pointerControls.enable = m === "fly";
+      document.getElementById("helpOrbit").hidden = m !== "orbit";
+      document.getElementById("helpFly").hidden = m !== "fly";
+      if (m === "orbit") {
+        // retoma a órbita a partir da pose atual, com o alvo à frente da câmera
+        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        const dist = Math.max(camera.position.distanceTo(controls.target), 0.05);
+        controls.target.copy(camera.position).addScaledVector(dir, dist);
+        controls.update();
+      }
+    }
+    modeSelect.onchange = () => setMode(modeSelect.value);
+    window.viewer = { THREE, scene, camera, splats, controls, flyControls }; // acesso pelo console do browser
 
     // Poses das câmeras do COLMAP (geradas por tools/export_cameras.py).
     let cams = [];
     let camIndex = 0;
     const camLabel = document.getElementById("camLabel");
 
+    // Centro de órbita: ponto mais próximo (mínimos quadrados) dos eixos ópticos de todas as câmeras.
+    // Em cenas fotografadas em volta de um objeto, é o próprio objeto. Se os eixos forem quase paralelos
+    // (voo de drone apontado para baixo), usa o ponto à frente da câmera média, na altura média do solo visto.
+    let orbitCenter = new THREE.Vector3(0, 0, 0);
+    function camAxis(c) {
+      const m = new THREE.Matrix4().fromArray(c.matrix);
+      const pos = new THREE.Vector3().setFromMatrixPosition(m);
+      const dir = new THREE.Vector3(0, 0, -1).transformDirection(m);
+      return { pos, dir };
+    }
+    // Cena "de objeto" (fotos em volta de algo, direções de visada variadas) ou "de voo" (todas olhando
+    // para o mesmo lado, como o drone). Na de voo, o centro de órbita é o que está no meio da tela.
+    let objectScene = false;
+    function computeOrbitCenter(list) {
+      const dm = new THREE.Vector3();
+      for (const c of list) dm.add(camAxis(c).dir);
+      objectScene = sceneDef.mode ? sceneDef.mode === "orbit" : dm.length() / list.length < 0.75;
+      const A = new THREE.Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0);
+      const a = Array(9).fill(0), b = [0, 0, 0];
+      const meanPos = new THREE.Vector3();
+      for (const c of list) {
+        const { pos, dir } = camAxis(c);
+        meanPos.add(pos);
+        const d = [dir.x, dir.y, dir.z], p = [pos.x, pos.y, pos.z];
+        for (let r = 0; r < 3; r++) {
+          for (let k = 0; k < 3; k++) {
+            const v = (r === k ? 1 : 0) - d[r] * d[k];
+            a[r * 3 + k] += v;
+            b[r] += v * p[k];
+          }
+        }
+      }
+      meanPos.divideScalar(list.length);
+      A.set(...a);
+      const det = A.determinant();
+      // Para N câmeras, det ≈ N³ quando os eixos cobrem todas as direções e → 0 quando são paralelos.
+      if (Math.abs(det) > 1e-3 * list.length ** 3) {
+        const x = new THREE.Vector3(...b).applyMatrix3(A.clone().invert());
+        if (x.distanceTo(meanPos) < 50) return x;
+      }
+      // Eixos quase paralelos: centro à frente da posição média, a uma distância da ordem da extensão do voo.
+      const dirMean = new THREE.Vector3();
+      let spread = 0;
+      for (const c of list) { const { pos, dir } = camAxis(c); dirMean.add(dir); spread += pos.distanceTo(meanPos); }
+      spread = Math.max(spread / list.length, 0.1);
+      return meanPos.clone().addScaledVector(dirMean.normalize(), spread);
+    }
+
     function goToCamera(i) {
       if (!cams.length) return;
       camIndex = (i + cams.length) % cams.length;
-      const m = new THREE.Matrix4().fromArray(cams[camIndex].matrix);
-      m.decompose(camera.position, camera.quaternion, new THREE.Vector3());
+      const { pos, dir } = camAxis(cams[camIndex]);
+      camera.position.copy(pos);
+      // O alvo fica no eixo óptico da foto, à mesma distância do centro de órbita.
+      // Cena de objeto: distância até o centro comum. Cena de voo: profundidade mediana dos pontos COLMAP
+      // vistos pela foto (exportada em cameras.json) ou, sem ela, um raio no centro da tela.
+      let dist = Math.max(pos.distanceTo(orbitCenter), 0.05);
+      if (!objectScene) dist = cams[camIndex].depth ?? centerHitDistance() ?? dist;
+      controls.target.copy(pos).addScaledVector(dir, dist);
+      controls.update();
       camLabel.textContent = ` ${camIndex + 1}/${cams.length} `;
+    }
+
+    // Distância mediana até os splats numa grade de raios no centro da tela (ignora floaters isolados).
+    const raycaster = new THREE.Raycaster();
+    function centerHitDistance() {
+      camera.updateMatrixWorld();
+      const d = [];
+      for (const x of [-0.2, 0, 0.2]) for (const y of [-0.2, 0, 0.2]) {
+        raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+        const hit = raycaster.intersectObject(splats, false)[0];
+        if (hit) d.push(hit.distance);
+      }
+      if (!d.length) return null;
+      d.sort((a, b) => a - b);
+      return d[Math.floor(d.length / 2)];
     }
 
     function resetCamera() {
       if (cams.length) return goToCamera(camIndex);
       camera.position.set(0, 0.5, 3);
-      camera.quaternion.identity();
-      camera.lookAt(0, 0, 0);
+      controls.target.set(0, 0, 0);
+      controls.update();
     }
     resetCamera();
 
-    fetch(sceneDef.cams).then((r) => r.ok ? r.json() : null).then((data) => {
+    fetch(sceneDef.cams, { cache: "no-cache" }).then((r) => r.ok ? r.json() : null).then((data) => {
       if (!data) return;
       cams = data.cameras;
+      // A normalização do gsplat não garante o sentido do eixo vertical (no dino e no Gdynia ele sai invertido).
+      // Estimativa do "para cima": a média do eixo +Y das câmeras quando elas concordam (fotos com o celular
+      // ou drone oblíquo); se o +Y se cancela (voo em grade apontado para baixo), o oposto da direção de visada média.
+      const up = new THREE.Vector3(), fwd = new THREE.Vector3();
+      for (const c of cams) {
+        const m = new THREE.Matrix4().fromArray(c.matrix);
+        up.add(new THREE.Vector3(0, 1, 0).transformDirection(m));
+        fwd.add(new THREE.Vector3(0, 0, -1).transformDirection(m));
+      }
+      if (up.length() / cams.length < 0.5) up.copy(fwd).negate();
+      if (up.lengthSq() > 1e-6) {
+        world.quaternion.setFromUnitVectors(up.normalize(), new THREE.Vector3(0, 1, 0));
+        const R = new THREE.Matrix4().makeRotationFromQuaternion(world.quaternion);
+        cams = cams.map((c) => ({ ...c, matrix: R.clone().multiply(new THREE.Matrix4().fromArray(c.matrix)).toArray() }));
+      }
+      orbitCenter = computeOrbitCenter(cams);
+      setMode(params.get("mode") || sceneDef.mode || (objectScene ? "orbit" : "fly"));
       camera.fov = data.fov_y;
       camera.updateProjectionMatrix();
       goToCamera(0);
@@ -120,10 +268,19 @@
 
     const status = document.getElementById("status");
     splats.initialized.then(() => {
+      goToCamera(camIndex); // refaz o alvo da órbita agora que os splats podem ser atingidos por raios
       status.textContent = `${splats.packedSplats?.numSplats?.toLocaleString("pt-BR") ?? "?"} splats · ${splatURL}`;
     }).catch((e) => { status.textContent = "Erro ao carregar: " + e; });
 
     document.getElementById("reset").onclick = resetCamera;
+
+    // Duplo clique: o novo centro de órbita é o splat sob o cursor.
+    renderer.domElement.addEventListener("dblclick", (e) => {
+      const ndc = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const hit = raycaster.intersectObject(splats, false)[0];
+      if (hit) { controls.target.copy(hit.point); controls.update(); }
+    });
 
     addEventListener("resize", () => {
       camera.aspect = innerWidth / innerHeight;
@@ -132,7 +289,8 @@
     });
 
     renderer.setAnimationLoop(() => {
-      controls.update(camera);
+      if (mode === "orbit") controls.update();
+      else flyControls.update(camera);
       renderer.render(scene, camera);
     });
   </script>
