@@ -58,7 +58,7 @@ O mesmo pipeline foi aplicado a `container.mp4`, um vídeo de celular (848×478,
    | 7.000 | 26,82 | 0,851 | 0,152 | 753 mil |
    | 30.000 | **27,49** | **0,859** | **0,118** | 1,20 milhão |
 
-4. **Visualização.** Abra http://localhost:8765/?scene=container. Os arquivos ficam em `viewer/container/` (`container.ply`, que fica fora do git, e `cameras.json`).
+4. **Visualização.** Abra http://localhost:8765/?scene=container. Os arquivos ficam em `viewer/container/` (`container.ply`, via Git LFS, e `cameras.json`).
 
    ![Renderizações do modelo do contêiner](docs/container_traj_preview.jpg)
 
@@ -96,7 +96,7 @@ curl.exe -L -o data\gdynia_mp1\gdynia_mp1_day.zip "https://mostwiedzy.pl/en/open
 
    ![Fotos reais e renders das vistas de validação](docs/gdynia_val_preview.jpg)
 
-3. **Visualização.** Abra http://localhost:8765/?scene=gdynia. Os arquivos ficam em `viewer/gdynia/` (`gdynia.ply`, que fica fora do git, e `cameras.json`).
+3. **Visualização.** Abra http://localhost:8765/?scene=gdynia. Os arquivos ficam em `viewer/gdynia/` (`gdynia.ply`, via Git LFS, e `cameras.json`).
 
 ```powershell
 C:\colmap\COLMAP.bat feature_extractor --database_path data\gdynia_mp1\distorted\database.db --image_path data\gdynia_mp1\input --ImageReader.single_camera 1 --ImageReader.camera_model OPENCV --FeatureExtraction.use_gpu 0 --FeatureExtraction.max_image_size 2000 --FeatureExtraction.num_threads 4
@@ -110,6 +110,55 @@ cd ..\..\..
 Copy-Item results\gdynia_f4\ply\point_cloud_29999.ply viewer\gdynia\gdynia.ply
 .\.venv\Scripts\python.exe tools\export_cameras.py data\gdynia_mp1 4 viewer\gdynia\cameras.json
 ```
+
+## Quarta e quinta cenas: dino e carro (poucas fotos de celular)
+
+Duas cenas pequenas, fotografadas com iPhone (HEIC) em volta de brinquedos sobre uma mesa azul, para testar o 3DGS com **poucas imagens**. As fotos originais (HEIC) ficam em `Fotos 3DGS/`.
+
+1. **Conversão.** O ffmpeg não monta a grade de *tiles* do HEIC, então `tools/heic_to_jpg.py` (com `pillow-heif`) converte as fotos para JPG em metade da resolução, aplica a rotação do EXIF e mantém a distância focal no EXIF.
+
+   ```powershell
+   uv pip install --python .venv\Scripts\python.exe pillow-heif
+   .\.venv\Scripts\python.exe tools\heic_to_jpg.py "Fotos 3DGS\dino" data\dino\input 2
+   .\.venv\Scripts\python.exe tools\heic_to_jpg.py "Fotos 3DGS\carro" data\carro\input 2
+   ```
+2. **COLMAP** (OPENCV, câmera única, *matching* exaustivo em CPU, como no Gdynia).
+   - **Dino:** 21 fotos (1512×2016). Todas as **21/21** foram registradas, com **5,9 mil pontos 3D** e erro de reprojeção de **0,50 px**.
+   - **Carro:** 9 fotos (2142×2856), tiradas a cerca de 45° uma da outra. O salto entre vistas é grande demais e só **4 de 9** registraram, com **65 pontos 3D**, mesmo afrouxando o *mapper* (`--Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 12 --Mapper.abs_pose_min_inlier_ratio 0.1 --Mapper.init_min_tri_angle 4`).
+3. **Dino com gsplat.** Foram 30.000 passos em 1/2 da resolução (756×1012), com estratégia Default. A cada 8 fotos, uma ficou para validação (3 vistas). O treino levou **67 min** e usou cerca de 1 GB de VRAM.
+
+   | Passo | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Gaussianas |
+   |---|---|---|---|---|
+   | 7.000 | **20,61** | **0,839** | **0,349** | 569 mil |
+   | 30.000 | 18,34 | 0,794 | 0,438 | 678 mil |
+
+   Com só 18 vistas de treino, o modelo **piora** depois do passo 7.000: ele passa a decorar as fotos de treino (*overfitting*) e as vistas de validação degradam. Numa das 3 vistas de validação, a câmera fica atrás de gaussianas da parede e o render sai branco. O dinossauro e a mesa saem nítidos, e as paredes e os móveis ao redor ficam borrados. Para poucas fotos, vale treinar menos passos (`--steps_scaler 0.25` a `0.33`).
+
+   ![Fotos reais e renders das vistas de validação do dino](docs/dino_val_preview.jpg)
+
+4. **Carro no Google Colab.** O carro foi treinado no Colab Pro com o notebook [`colab/treino_carro_colab.ipynb`](colab/treino_carro_colab.ipynb), em 1/2 da resolução, com `--steps_scaler 0.33` (~10 mil passos) e só **3 vistas de treino**. O resultado é ruim: as vistas de treino ficam nítidas, mas fora delas a cena vira borrões e *floaters*. Com 3 ou 4 vistas a ~45°, o 3DGS com COLMAP não tem informação suficiente. Para melhorar, o caminho é tirar mais fotos (30 a 40, a cada 10° a 15°) ou usar métodos para poucas vistas, como o InstantSplat (MASt3R) ou o FSGS.
+
+   O notebook lê `colab/carro_colab.zip` (gerado a partir de `data/carro/images`, `images_2` e `sparse/0`) a partir do Google Drive. No Colab, foram necessárias três correções: criar `examples/datasets/__init__.py` (o pacote `datasets` do Hugging Face sobrepunha a pasta local), trocar o `fused-ssim` pelo shim em PyTorch e corrigir `np.uint64(-1)` no pycolmap para o NumPy 2. Com só 3 vistas de treino, também é preciso usar `--disable_video`, porque a trajetória do vídeo interpola as câmeras com spline cúbica.
+
+5. **Visualização.** Abra http://localhost:8765/?scene=dino e http://localhost:8765/?scene=carro. Os arquivos ficam em `viewer/dino/` (`dino.ply` e `cameras.json`) e `viewer/carro/` (`carro_colab.ply` e `cameras.json`). Os `.ply` estão no Git LFS.
+
+```powershell
+$env:PYTHONPATH = "$PWD\tools\shims;$PWD\third_party\gsplat\examples"
+cd third_party\gsplat\examples
+..\..\..\.venv\Scripts\python.exe simple_trainer.py default --data_dir ..\..\..\data\dino --data_factor 2 --result_dir ..\..\..\results\dino_f2 --disable_viewer --packed --save_ply --save_steps 30000 --ply_steps 30000
+cd ..\..\..
+Copy-Item results\dino_f2\ply\point_cloud_29999.ply viewer\dino\dino.ply
+.\.venv\Scripts\python.exe tools\export_cameras.py data\dino 2 viewer\dino\cameras.json
+.\.venv\Scripts\python.exe tools\export_cameras.py data\carro 2 viewer\carro\cameras.json
+```
+
+## Análise crítica
+
+O documento [`docs/analise_critica.md`](docs/analise_critica.md) discute o que as métricas medem em cada cena, a memorização nas cenas com poucas fotos (dino e carro), as fragilidades do processo e recomendações. Para avaliar um `.ply` treinado em outra máquina, use `tools/eval_ply.py` (mesmo split e métricas do `simple_trainer`; `SPLIT=train` avalia as vistas de treino).
+
+## Modelos (.ply) e Git LFS
+
+Os `.ply` do `viewer/` (de 39 MB a 354 MB) estão no repositório via **Git LFS**, porque passam do limite de 100 MB por arquivo do GitHub. Para baixá-los depois de clonar, rode `git lfs install` e `git lfs pull`.
 
 ## Máquina utilizada
 
@@ -136,10 +185,14 @@ tools/
   patch_pycolmap_windows.py   corrige a leitura dos .bin do COLMAP no Windows
   downscale_images.py         gera images_<fator>/ para o treino
   export_cameras.py           exporta as poses das câmeras para o visualizador
+  heic_to_jpg.py              converte fotos HEIC do iPhone em JPG
+  eval_ply.py                 avalia um .ply nas vistas de validação
+colab/
+  treino_carro_colab.ipynb    treino do carro no Google Colab
 viewer/
   index.html           visualizador web (Spark + three.js)
   cameras.json         poses das 174 vistas do drone
-  porto.ply            modelo treinado (fora do git, é grande)
+  porto.ply            modelo treinado (Git LFS)
 results/porto_f4/      checkpoints, .ply, métricas e log de treino (fora do git)
 ```
 
@@ -201,5 +254,5 @@ Abra http://localhost:8765. Os controles são estes:
 - Arrastar com o botão esquerdo gira a câmera, o botão direito desloca e a roda dá zoom.
 - WASD move a câmera, Q/E faz rolagem e Shift acelera.
 - ◀ ▶ percorrem as vistas originais do drone.
-- Para abrir a cena do contêiner, use `?scene=container`. Para a do terminal de Gdynia, use `?scene=gdynia`. Para abrir outro modelo, use `?url=outro.ply`.
+- Para abrir a cena do contêiner, use `?scene=container`. Para a do terminal de Gdynia, use `?scene=gdynia`. Para o dino e o carro, use `?scene=dino` e `?scene=carro`. Para abrir outro modelo, use `?url=outro.ply`.
 

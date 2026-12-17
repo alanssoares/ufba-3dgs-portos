@@ -2,7 +2,6 @@
 third_party/
 results/
 *.mp4
-*.ply
 data/*/distorted/
 data/*/images*/
 data/*/sparse/
@@ -10,3 +9,4 @@ data/*/stereo/
 data/*/*.sh
 __pycache__/
 data/gdynia_mp1/
+colab/*.zip
